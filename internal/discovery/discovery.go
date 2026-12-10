@@ -15,6 +15,7 @@ package discovery
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -38,6 +39,80 @@ const (
 // count. See docs/DECISIONS.md, "The core watch gap", for the resolution. The
 // grammar names the full set so the label contract stays stable.
 var DefaultEvents = []string{"die", "oom", "health_status", "restart"}
+
+// Suffixes lists every label suffix beacon accepts, under either prefix. Parse
+// consults each one, docs/LABELS.md lists each one, and a guard test keeps all
+// three true. A suffix under Prefix or AliasPrefix that is not here is a typo.
+var Suffixes = []string{"enable", "channel", "on", "exclude", "min-interval", "name", "severity"}
+
+// KnownEvents lists every event name beacon accepts in beacon.on and
+// beacon.exclude.
+var KnownEvents = []string{"die", "oom", "health_status", "restart"}
+
+// Problem is one label the grammar does not accept.
+type Problem struct {
+	// Key is the label key as the container carries it.
+	Key string
+	// Value is the label's value for an unknown suffix, or the unknown event
+	// name for an unknown event.
+	Value string
+	// Kind is ProblemUnknownSuffix or ProblemUnknownEvent.
+	Kind string
+}
+
+const (
+	ProblemUnknownSuffix = "unknown-suffix"
+	ProblemUnknownEvent  = "unknown-event"
+)
+
+// Problems reports every label under beacon's namespaces that the grammar
+// ignores: a suffix it does not know, or an event name in beacon.on or
+// beacon.exclude it does not know. Parse still ignores them, so a typo turns
+// alerting off, and the caller is expected to warn.
+func Problems(labels map[string]string) []Problem {
+	var out []Problem
+	for key, val := range labels {
+		suffix, ok := suffixOf(key)
+		if !ok {
+			continue
+		}
+		switch {
+		case !contains(Suffixes, suffix):
+			out = append(out, Problem{Key: key, Value: val, Kind: ProblemUnknownSuffix})
+		case suffix == "on" || suffix == "exclude":
+			for _, e := range splitList(val) {
+				if !contains(KnownEvents, e) {
+					out = append(out, Problem{Key: key, Value: e, Kind: ProblemUnknownEvent})
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Key != out[j].Key {
+			return out[i].Key < out[j].Key
+		}
+		return out[i].Value < out[j].Value
+	})
+	return out
+}
+
+// suffixOf returns the part of a label key after beacon's primary or alias
+// prefix, and false for a key outside both namespaces.
+func suffixOf(key string) (string, bool) {
+	if s, ok := strings.CutPrefix(key, Prefix); ok {
+		return s, true
+	}
+	return strings.CutPrefix(key, AliasPrefix)
+}
+
+func contains(list []string, v string) bool {
+	for _, e := range list {
+		if e == v {
+			return true
+		}
+	}
+	return false
+}
 
 // Spec is the parsed per-container beacon configuration.
 type Spec struct {

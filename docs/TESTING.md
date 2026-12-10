@@ -114,6 +114,31 @@ The stand-in for a live harness on the signing and routing core.
   `TestVikunjaTasksOverdueList`, and the replay guard by
   `TestReplayGuardReadsTopLevelTime`.
 
+## Level 3, the label surface (proven)
+
+A typo in a label turns a feature off without a word, so the accepted label
+set is guarded as one set, each guard beside a committed negative fixture that
+feeds the known violation and asserts it goes red.
+
+- Every accepted suffix is read: `TestEverySuffixIsConsulted`
+  (`internal/discovery/guard_test.go`) sets each suffix alone, under both
+  prefixes, and asserts the parsed spec changes. `TestUnconsultedSuffixGuardGoesRed`
+  plants a suffix nothing reads and asserts the guard names it.
+- The docs list exactly what the code accepts: `TestLabelsDocListsExactlyTheAcceptedSet`
+  compares the key and event tables in `docs/LABELS.md` with the accepted
+  suffixes and events. `TestLabelsDocGuardGoesRed` feeds a doc with a renamed
+  key, an extra key, an extra event and a renamed event.
+- Every accepted event is acted on: `TestEveryAcceptedEventIsConsulted`
+  (`internal/watch/label_typo_test.go`) drives each event through the watch path,
+  once named in `beacon.on` and once in `beacon.exclude`.
+  `TestUnconsultedEventGuardGoesRed` plants an event nothing raises.
+- An unknown suffix or event name is reported: `TestProblemsUnknownSuffix`,
+  `TestProblemsUnknownEvent` and `TestProblemsCleanLabelsReportNothing`
+  (`internal/discovery/guard_test.go`) cover the detector.
+  `TestUnknownLabelSuffixWarnsOncePerContainer`, `TestUnknownEventNameWarns` and
+  `TestValidLabelsDoNotWarn` prove the watch path warns once per container,
+  naming the container, the key and the value, and stays quiet on valid labels.
+
 ## Untested and debt
 
 - **The live integration harness is `untested` in this build, and its absence is
@@ -132,7 +157,7 @@ The stand-in for a live harness on the signing and routing core.
 - The Podman runtime leg is `compile-only`. The runtime adapter is core's, driven
   here through the shared fake, so the Docker and Podman legs share the tested
   path but only Docker is exercised against a runtime.
-- Level-3 guard tests with committed negative fixtures (an SPDX-header guard, a
+- The label-surface guard is built (see Level 3 below). The other Level-3 guard
+  tests with committed negative fixtures (an SPDX-header guard, a
   no-`replace`-in-`go.mod` guard, a release-tag raw-ref guard) are not in this
-  build. The fail-closed config validation above already covers the label-typo
-  class for the ruleset grammar.
+  build.

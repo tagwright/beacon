@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/tagwright/beacon/internal/alert"
@@ -70,6 +71,9 @@ type Source struct {
 	reconnectMin   time.Duration
 	reconnectMax   time.Duration
 	logger         *slog.Logger
+
+	warnedMu sync.Mutex
+	warned   map[string]struct{}
 }
 
 // New constructs a watch Source over a core runtime.
@@ -95,6 +99,7 @@ func New(rt runtime.Runtime, cfg Config, clk clock.Clock, logger *slog.Logger) *
 		reconnectMin:   min,
 		reconnectMax:   max,
 		logger:         logger,
+		warned:         make(map[string]struct{}),
 	}
 }
 
@@ -160,6 +165,7 @@ func (s *Source) watchOnce(ctx context.Context, emit func(context.Context, alert
 // handle processes one event: a start feeds restart-loop detection, a
 // die/oom/health event raises an alert directly.
 func (s *Source) handle(ctx context.Context, ev runtime.Event, emit func(context.Context, alert.Alert) error) {
+	s.warnLabelProblems(ev)
 	spec, err := discovery.Parse(ev.Labels)
 	if err != nil {
 		s.logger.Warn("beacon: label parse failed", "container", ev.Name, "error", err)
@@ -181,6 +187,33 @@ func (s *Source) handle(ctx context.Context, ev runtime.Event, emit func(context
 	a := s.buildAlert(ctx, ev, kind, spec)
 	if emitErr := emit(ctx, a); emitErr != nil {
 		s.logger.Warn("beacon: watch emit failed", "container", ev.Name, "error", emitErr)
+	}
+}
+
+// warnLabelProblems logs each unknown beacon label suffix and unknown event
+// name on a container, once per container. Parse ignores them, so a typo such
+// as beacon.enabel silently opts the container out, and this is the only trace.
+func (s *Source) warnLabelProblems(ev runtime.Event) {
+	for _, p := range discovery.Problems(ev.Labels) {
+		id := ev.ID
+		if id == "" {
+			id = ev.Name
+		}
+		k := id + "\x00" + p.Kind + "\x00" + p.Key + "\x00" + p.Value
+		s.warnedMu.Lock()
+		_, seen := s.warned[k]
+		s.warned[k] = struct{}{}
+		s.warnedMu.Unlock()
+		if seen {
+			continue
+		}
+		if p.Kind == discovery.ProblemUnknownEvent {
+			s.logger.Warn("beacon: unknown event name in label, ignored",
+				"container", ev.Name, "key", p.Key, "value", p.Value, "known", discovery.KnownEvents)
+		} else {
+			s.logger.Warn("beacon: unknown label suffix, ignored",
+				"container", ev.Name, "key", p.Key, "value", p.Value, "known", discovery.Suffixes)
+		}
 	}
 }
 
