@@ -69,6 +69,17 @@ than a happy-path faked.
   and `TestRecoveredKeepsDigestCount` bound the clear: every leaf the firing
   reached, no other key, only a resolve that was delivered or spooled, and the
   digest still counts repeats suppressed before it.
+- Ingest delivery is detached from the caller: `internal/ingest/detach_test.go`.
+  `TestIngestCallerCancelDoesNotCancelDelivery` proves a caller that cancels
+  mid-delivery does not cancel it, `TestIngestDeliveryHasOwnDeadline` that the
+  delivery carries its own deadline, and `TestIngestDeliveryFailureAnswers502`
+  that a waiting caller still hears of a loss. In
+  `internal/policy/delivery_error_test.go`,
+  `TestIngestCallerCancelLogsTransportError` drives a caller that gives up
+  during the backoff through the handler and the real pipeline, and
+  `TestDeliveryDeadlineLogsTransportError` proves the spool warning carries the
+  transport's error, not the context error. `TestDeliveryDeadlineCoversInlineSchedule`
+  pins the deadline to the in-line retry schedule.
 - Delivery boundary: `internal/delivery/delivery_test.go`.
   `TestDeliverUnknownLeafErrors` proves an unknown leaf errors rather than
   silently falling back. `TestMinLevelSkipsBelowThreshold` proves the sanctioned

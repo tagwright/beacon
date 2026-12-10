@@ -287,7 +287,10 @@ func (p *Pipeline) deliverWithSpool(ctx context.Context, a alert.Alert) error {
 	return nil
 }
 
-// attempt delivers with bounded exponential backoff between attempts.
+// attempt delivers with bounded exponential backoff between attempts. When ctx
+// ends during a backoff it returns the last delivery error, which says why the
+// alert failed, rather than the context error that only says the retries
+// stopped.
 func (p *Pipeline) attempt(ctx context.Context, a alert.Alert) error {
 	backoff := p.cfg.InitialBackoff
 	var err error
@@ -297,18 +300,45 @@ func (p *Pipeline) attempt(ctx context.Context, a alert.Alert) error {
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return ctx.Err()
+				return err
 			case <-timer.C:
 			}
-			if backoff = backoff * 2; backoff > p.cfg.MaxBackoff && p.cfg.MaxBackoff > 0 {
-				backoff = p.cfg.MaxBackoff
-			}
+			backoff = nextBackoff(backoff, p.cfg.MaxBackoff)
 		}
 		if err = p.deliver.Deliver(ctx, a.Channel, a.Notification); err == nil {
 			return nil
 		}
 	}
 	return err
+}
+
+// nextBackoff doubles an in-line backoff, capped at max when max is set.
+func nextBackoff(backoff, max time.Duration) time.Duration {
+	if backoff = backoff * 2; backoff > max && max > 0 {
+		backoff = max
+	}
+	return backoff
+}
+
+// attemptAllowance is the time DeliveryDeadline allows for one delivery
+// attempt. courier bounds an HTTP send at 10s and its SMTP client at 15s, so
+// 30s covers either with room for a slow dial.
+const attemptAllowance = 30 * time.Second
+
+// DeliveryDeadline is long enough for the full in-line schedule: maxAttempts
+// attempts with the backoff waits between them, each attempt given
+// attemptAllowance. A delivery still running past it is spooled.
+func DeliveryDeadline(maxAttempts int, initialBackoff, maxBackoff time.Duration) time.Duration {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	total := time.Duration(maxAttempts) * attemptAllowance
+	backoff := initialBackoff
+	for i := 1; i < maxAttempts; i++ {
+		total += backoff
+		backoff = nextBackoff(backoff, maxBackoff)
+	}
+	return total
 }
 
 // RunReplayer drains the spool on start (recovery) and then on every interval,

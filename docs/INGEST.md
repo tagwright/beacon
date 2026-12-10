@@ -17,6 +17,12 @@ GET  /health
 native alerts (`native`, `gatus`, `vikunja`). An unknown source returns `404`.
 `/health` returns `{"ok": true}`.
 
+A POST answers once its alerts are delivered or spooled (`200`), or once one
+could be neither (`502`). Delivery does not depend on the caller waiting. If the
+caller times out or disconnects first, delivery carries on with its own deadline,
+sized to cover the configured in-line retries, and spools whatever is still
+undelivered when that deadline passes.
+
 ## Authentication, per adapter
 
 Each adapter declares its own authentication and falls back to the global ingest

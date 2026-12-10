@@ -107,8 +107,10 @@ func Run(ctx context.Context, deps Deps) error {
 			Emit:           emit,
 			DefaultChannel: deps.Config.IngestDefault(),
 			MaxSkew:        deps.Config.Ingest.MaxSkew,
-			Clock:          clk,
-			Logger:         logger,
+			DeliveryTimeout: policy.DeliveryDeadline(deps.Config.Delivery.MaxAttempts,
+				deps.Config.Delivery.InitialBackoff, deps.Config.Delivery.MaxBackoff),
+			Clock:  clk,
+			Logger: logger,
 		})
 		go func() { errCh <- serveIngest(ctx, deps.Config.Ingest.Listen, srv, logger) }()
 		logger.Info("beacon: ingest path started", "listen", deps.Config.Ingest.Listen, "auth", deps.Config.Ingest.AuthMode)

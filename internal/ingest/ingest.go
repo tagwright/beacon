@@ -48,6 +48,11 @@ const VikunjaSignatureHeader = "X-Vikunja-Signature"
 // maxBodyBytes bounds an ingest request body.
 const maxBodyBytes = 1 << 20
 
+// defaultDeliveryTimeout bounds a detached delivery when the server is given
+// no DeliveryTimeout. The daemon passes one sized to the configured in-line
+// retry schedule, so this applies only to a server built without it.
+const defaultDeliveryTimeout = 2 * time.Minute
+
 // ErrUnauthorized is returned when a request fails authentication.
 var ErrUnauthorized = errors.New("beacon: ingest unauthorized")
 
@@ -67,14 +72,15 @@ type Adapter interface {
 // enforces the replay window, routes it to the adapter named in the URL, and
 // emits the resulting native alerts into the governed delivery path.
 type Server struct {
-	defaultAuth    Authenticator
-	adapterAuth    map[string]Authenticator
-	adapters       map[string]Adapter
-	emit           func(context.Context, alert.Alert) error
-	defaultChannel string
-	maxSkew        time.Duration
-	clock          clock.Clock
-	logger         *slog.Logger
+	defaultAuth     Authenticator
+	adapterAuth     map[string]Authenticator
+	adapters        map[string]Adapter
+	emit            func(context.Context, alert.Alert) error
+	defaultChannel  string
+	maxSkew         time.Duration
+	deliveryTimeout time.Duration
+	clock           clock.Clock
+	logger          *slog.Logger
 }
 
 // Options configures a Server.
@@ -92,8 +98,11 @@ type Options struct {
 	// MaxSkew rejects a signed request whose payload timestamp is older
 	// than this. Zero disables the replay guard.
 	MaxSkew time.Duration
-	Clock   clock.Clock
-	Logger  *slog.Logger
+	// DeliveryTimeout bounds each alert's delivery, which runs detached from
+	// the caller's request. Zero uses defaultDeliveryTimeout.
+	DeliveryTimeout time.Duration
+	Clock           clock.Clock
+	Logger          *slog.Logger
 }
 
 // NewServer builds an ingest Server. When no adapters are supplied it
@@ -115,15 +124,20 @@ func NewServer(opts Options) *Server {
 	if clk == nil {
 		clk = clock.Real{}
 	}
+	timeout := opts.DeliveryTimeout
+	if timeout <= 0 {
+		timeout = defaultDeliveryTimeout
+	}
 	return &Server{
-		defaultAuth:    opts.Auth,
-		adapterAuth:    opts.Authenticators,
-		adapters:       adapters,
-		emit:           opts.Emit,
-		defaultChannel: opts.DefaultChannel,
-		maxSkew:        opts.MaxSkew,
-		clock:          clk,
-		logger:         logger,
+		defaultAuth:     opts.Auth,
+		adapterAuth:     opts.Authenticators,
+		adapters:        adapters,
+		emit:            opts.Emit,
+		defaultChannel:  opts.DefaultChannel,
+		maxSkew:         opts.MaxSkew,
+		deliveryTimeout: timeout,
+		clock:           clk,
+		logger:          logger,
 	}
 }
 
@@ -191,13 +205,40 @@ func (s *Server) handleAlert(w http.ResponseWriter, r *http.Request) {
 		if alerts[i].Channel == "" {
 			alerts[i].Channel = s.defaultChannel
 		}
-		if err := s.emit(r.Context(), alerts[i]); err != nil {
-			s.logger.Error("beacon: ingest delivery failed", "adapter", adapterName, "error", err)
+	}
+
+	// Delivery runs detached from the request, so a caller that times out or
+	// disconnects does not abort it. A caller that waits gets the outcome as
+	// before. One that leaves is answered by no one, and delivery carries on to
+	// its own deadline, spooling on failure.
+	done := make(chan error, 1)
+	go func() { done <- s.deliver(r.Context(), adapterName, alerts) }()
+	select {
+	case err := <-done:
+		if err != nil {
 			http.Error(w, "delivery failed", http.StatusBadGateway)
 			return
 		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case <-r.Context().Done():
+		s.logger.Warn("beacon: ingest caller left before delivery finished, delivery continues", "adapter", adapterName)
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// deliver emits each alert in order on a context detached from the request,
+// each bounded by the server's delivery timeout. It stops at the first alert
+// that could be neither delivered nor spooled.
+func (s *Server) deliver(reqCtx context.Context, adapterName string, alerts []alert.Alert) error {
+	for _, a := range alerts {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), s.deliveryTimeout)
+		err := s.emit(ctx, a)
+		cancel()
+		if err != nil {
+			s.logger.Error("beacon: ingest delivery failed", "adapter", adapterName, "error", err)
+			return err
+		}
+	}
+	return nil
 }
 
 // HMACAuth verifies an HMAC-SHA256 signature over the exact request body, the
