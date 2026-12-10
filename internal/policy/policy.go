@@ -63,7 +63,9 @@ type Config struct {
 	// do not exercise routing unchanged.
 	Router *routing.Engine
 	// History records every processed event, unconditionally, after routing
-	// and before the suppression gates. Nil disables recording.
+	// and before the suppression gates. Nil disables recording. When it is
+	// also a history.Reader, New reads it back to rebuild what was firing when
+	// beacon last stopped.
 	History history.Recorder
 	// NotifyOnResolved is the fleet policy for a firing-to-resolved recovery.
 	// Nil defaults ON; a false value drops a resolved alert after the history
@@ -105,7 +107,7 @@ func New(deliver delivery.Deliverer, sp spool.Spooler, clk clock.Clock, cfg Conf
 		cfg.MaxAttempts = 1
 	}
 	notify := cfg.NotifyOnResolved == nil || *cfg.NotifyOnResolved
-	return &Pipeline{
+	p := &Pipeline{
 		deliver:          deliver,
 		spool:            sp,
 		clock:            clk,
@@ -119,6 +121,21 @@ func New(deliver delivery.Deliverer, sp spool.Spooler, clk clock.Clock, cfg Conf
 		watchDefault:     cfg.WatchDefault,
 		ingestDefault:    cfg.IngestDefault,
 		logger:           logger,
+	}
+	if r, ok := cfg.History.(history.Reader); ok {
+		p.rebuildState(r)
+	}
+	return p
+}
+
+// rebuildState reads the history store into the state engine, so an incident
+// that was still firing when beacon last stopped is still known after it
+// restarts. Without it, the watch path would take the "recovered" for a DOWN
+// paged before the restart for a container start and drop it. A failed read
+// leaves the state as rebuilt so far, and logs it.
+func (p *Pipeline) rebuildState(r history.Reader) {
+	if err := p.state.rebuild(r.Scan); err != nil {
+		p.logger.Warn("beacon: history read failed, firing state not rebuilt", "error", err)
 	}
 }
 
@@ -208,10 +225,11 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 // a's incident, that is whether this incident fired with this event kind since
 // its last resolve. The watch path asks it whether it saw a container go
 // unhealthy before a healthy transition. It keys the incident the same way
-// Process does.
+// Process does. The state is rebuilt from the history store on start, so the
+// answer covers what a beacon before a restart saw.
 func (p *Pipeline) Firing(a alert.Alert) bool {
 	a = p.normalize(a)
-	return p.state.firingOn(a.CorrelationKey, a.Event)
+	return p.state.firingOn(a.CorrelationKey, a.DedupKey, a.Event)
 }
 
 // resolve turns the alert's channel name into the leaf set. With no router
@@ -264,6 +282,7 @@ func historyRecord(a alert.Alert, leaves map[string]time.Duration) history.Recor
 		State:    string(a.State),
 		Channel:  a.Channel,
 		DedupKey: a.DedupKey,
+		Incident: a.CorrelationKey,
 		Title:    a.Notification.Title,
 		Level:    a.Notification.Level.String(),
 		Leaves:   sortedLeaves(leaves),

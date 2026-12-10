@@ -42,8 +42,12 @@ type Record struct {
 	State    string            `json:"state"`
 	Channel  string            `json:"channel,omitempty"`
 	DedupKey string            `json:"dedup_key,omitempty"`
-	Title    string            `json:"title,omitempty"`
-	Level    string            `json:"level,omitempty"`
+	// Incident is the alert's correlation key, the identity beacon's state
+	// engine tracks firing and resolved under (the container name on the watch
+	// path). A record written before beacon recorded it carries none.
+	Incident string `json:"incident,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Level    string `json:"level,omitempty"`
 	// Leaves is the leaf set the live ruleset resolved to when the event was
 	// recorded, for comparison against a replayed candidate.
 	Leaves []string `json:"leaves,omitempty"`
@@ -55,6 +59,16 @@ type Recorder interface {
 	// Record persists one processed event. It is called unconditionally after
 	// routing, never gated on the suppression outcome.
 	Record(r Record) error
+}
+
+// Reader is the read surface the pipeline uses on start to rebuild which
+// incidents were still firing when beacon last stopped. A Recorder that does
+// not implement it gives the pipeline nothing to rebuild from.
+type Reader interface {
+	// Scan calls fn with every stored event in chronological order, one at a
+	// time, so a large store is never held in memory whole. An empty store is
+	// not an error.
+	Scan(fn func(Record)) error
 }
 
 const historyExt = ".json"
@@ -121,6 +135,28 @@ func (s *Store) All() ([]Record, error) {
 		return nil, fmt.Errorf("beacon: history store %q is empty, nothing to replay", s.dir)
 	}
 	out := make([]Record, 0, len(files))
+	s.readLocked(files, func(r Record) { out = append(out, r) })
+	return out, nil
+}
+
+// Scan calls fn with every recorded event in chronological order, skipping and
+// removing any corrupt entry as All does. An empty store calls fn never and
+// returns no error.
+func (s *Store) Scan(fn func(Record)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	files, err := s.listLocked()
+	if err != nil {
+		return err
+	}
+	s.readLocked(files, fn)
+	return nil
+}
+
+// readLocked reads the named files in order and hands each record to fn,
+// skipping an unreadable entry and removing a corrupt one so it never wedges a
+// future read.
+func (s *Store) readLocked(files []string, fn func(Record)) {
 	for _, f := range files {
 		path := filepath.Join(s.dir, f)
 		data, rerr := os.ReadFile(path)
@@ -132,9 +168,8 @@ func (s *Store) All() ([]Record, error) {
 			_ = os.Remove(path) // corrupt: skip and remove, never fatal
 			continue
 		}
-		out = append(out, r)
+		fn(r)
 	}
-	return out, nil
 }
 
 // Len reports how many event files are currently stored.

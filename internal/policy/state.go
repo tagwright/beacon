@@ -7,14 +7,16 @@ import (
 	"sync"
 
 	"github.com/tagwright/beacon/internal/alert"
+	"github.com/tagwright/beacon/internal/history"
 	"github.com/tagwright/courier"
 )
 
 // stateEngine owns beacon's firing-to-resolved state. It runs before the router
 // so a rule can match on state. A source reports the raw transition on the
-// alert; the engine finalizes Alert.State, maintains an in-memory map of what is
-// currently firing (v1 keeps this in memory only), and applies any up/down
-// phrasing the source deferred to it.
+// alert. The engine finalizes Alert.State, maintains a map of what is currently
+// firing, and applies any up/down phrasing the source deferred to it. The map
+// lives in memory and is rebuilt from the history store when beacon starts, so
+// a restart of beacon does not forget an incident that was still firing.
 //
 // An orphan resolve (no prior firing seen, e.g. after a restart) still carries
 // resolved and still notifies: the map only tracks prior firings, it never
@@ -26,10 +28,15 @@ type stateEngine struct {
 	// resolve, so a source can ask what fired and not only whether anything
 	// did. A die and an unhealthy on one container are different questions.
 	firing map[string]map[string]bool
+	// legacy holds the firings read from history records written before
+	// records carried an incident key, keyed by dedup key and event kind (the
+	// watch path's dedup key names the container). Only a rebuild fills it,
+	// and a later resolve with the same dedup key and event clears it.
+	legacy map[string]bool
 }
 
 func newStateEngine() *stateEngine {
-	return &stateEngine{firing: make(map[string]map[string]bool)}
+	return &stateEngine{firing: make(map[string]map[string]bool), legacy: make(map[string]bool)}
 }
 
 // apply finalizes the alert's state and phrases it. It keys the firing map on
@@ -39,26 +46,61 @@ func (e *stateEngine) apply(a *alert.Alert) {
 	if a.State == "" {
 		a.State = alert.StateFiring
 	}
-	id := a.CorrelationKey
 	e.mu.Lock()
-	if a.State == alert.StateResolved {
-		delete(e.firing, id)
-	} else {
-		if e.firing[id] == nil {
-			e.firing[id] = make(map[string]bool)
-		}
-		e.firing[id][a.Event] = true
-	}
+	e.trackLocked(a.CorrelationKey, a.DedupKey, a.Event, a.State)
 	e.mu.Unlock()
 	PhraseStatus(a)
 }
 
-// firingOn reports whether event fired for the incident id since its last
-// resolve.
-func (e *stateEngine) firingOn(id, event string) bool {
+// trackLocked records one event against the incident id. A resolve ends the
+// incident, every event kind on it, and any legacy firing with its dedup key
+// and event. The caller holds mu.
+func (e *stateEngine) trackLocked(id, dedupKey, event string, st alert.State) {
+	if st == alert.StateResolved {
+		delete(e.firing, id)
+		delete(e.legacy, legacyKey(dedupKey, event))
+		return
+	}
+	if e.firing[id] == nil {
+		e.firing[id] = make(map[string]bool)
+	}
+	e.firing[id][event] = true
+}
+
+// rebuild replays the history store's records, oldest first, through the same
+// bookkeeping apply does, so the map holds what was firing when the beacon
+// that wrote them stopped. A record with no incident key came from a beacon
+// that did not record one, and is tracked by its dedup key instead.
+func (e *stateEngine) rebuild(scan func(func(history.Record)) error) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.firing[id][event]
+	return scan(func(r history.Record) {
+		st := alert.State(r.State)
+		if r.Incident != "" {
+			e.trackLocked(r.Incident, r.DedupKey, r.Event, st)
+			return
+		}
+		if r.DedupKey == "" {
+			return
+		}
+		if st == alert.StateResolved {
+			delete(e.legacy, legacyKey(r.DedupKey, r.Event))
+		} else {
+			e.legacy[legacyKey(r.DedupKey, r.Event)] = true
+		}
+	})
+}
+
+// firingOn reports whether event fired for the incident id since its last
+// resolve, or, from history older than incident keys, for the dedup key.
+func (e *stateEngine) firingOn(id, dedupKey, event string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.firing[id][event] || e.legacy[legacyKey(dedupKey, event)]
+}
+
+func legacyKey(dedupKey, event string) string {
+	return dedupKey + "\x00" + event
 }
 
 // PhraseStatus applies the up/down phrasing the resolution engine owns for a

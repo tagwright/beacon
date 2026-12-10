@@ -49,6 +49,16 @@ passing check, then failures, then the pass that made it healthy. A die and a
 restart are not unhealthy, so a container that crashed and came back healthy
 sends no "recovered".
 
+What beacon saw survives a restart of beacon itself. beacon records every alert
+in its event history, and when it starts it reads the history back, so a
+container it paged as unhealthy, with no recovery recorded after, still gets its
+"recovered" from the new beacon. That holds while the history keeps the
+unhealthy, which `history.max_age` and `history.max_count` bound. If beacon
+can't read the history when it starts, it logs a warning and goes only by what
+it sees from then on and by the health log. beacon tracks this by container
+name, so a container recreated under the same name that turns healthy also
+sends the "recovered".
+
 The health log can't show everything. Failures before a container's first pass
 are not counted, since they may fall in the healthcheck's start period, and
 Docker keeps only the last five checks. So if beacon wasn't running when a

@@ -6,6 +6,7 @@ package history
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +138,46 @@ func TestMaxAgeEviction(t *testing.T) {
 	}
 	if len(all) != 1 || all[0].Event != "new" {
 		t.Fatalf("the aged-out record should be evicted, got %+v", all)
+	}
+}
+
+// TestScanEmptyIsNotAnError proves the rebuild read gets no error from an empty
+// store, unlike replay's All: a first start has nothing to rebuild.
+func TestScanEmptyIsNotAnError(t *testing.T) {
+	store, err := New(t.TempDir(), 0, 0, clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := store.Scan(func(Record) { n++ }); err != nil {
+		t.Fatalf("an empty store must scan without error, got %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("an empty store must yield nothing, got %d", n)
+	}
+}
+
+// TestScanInOrderWithIncident proves Scan yields every record oldest first,
+// with its incident key, which is what the state rebuild depends on.
+func TestScanInOrderWithIncident(t *testing.T) {
+	clk := runtimetest.NewClock(time.Unix(1_700_000_000, 0), time.Second)
+	store, err := New(t.TempDir(), 0, 0, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range [][2]string{{"web", "firing"}, {"web", "resolved"}, {"db", "firing"}} {
+		r := sampleRecord("health_status")
+		r.Incident, r.State = step[0], step[1]
+		if err := store.Record(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	if err := store.Scan(func(r Record) { got = append(got, r.Incident+":"+r.State) }); err != nil {
+		t.Fatal(err)
+	}
+	want := "web:firing web:resolved db:firing"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("scan = %v, want %s", got, want)
 	}
 }

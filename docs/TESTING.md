@@ -76,6 +76,22 @@ than a happy-path faked.
   `internal/policy/notrecovery_test.go` by `TestNotRecoveryResolveDropped`,
   `TestNotRecoveryIgnoredOnFiring` and `TestFiringIsPerEvent`. A resolve
   without the mark still notifies, so `TestOrphanResolveNotifies` holds.
+- What beacon saw survives a restart of beacon:
+  `internal/daemon/restart_recovery_test.go` runs one beacon, stops it, and
+  starts a fresh `Run(Deps)` and pipeline over the same history store.
+  `TestRecoveryAfterBeaconRestartNotifies` proves a DOWN paged before the
+  restart gets one "recovered" though the health log no longer shows the earlier
+  pass, and `TestRecoveryAfterBeaconRestartPastDroppedResolve` that a dropped
+  start resolve recorded before the unhealthy does not hide it.
+  `TestRestartedBeaconStartWithResolvedHistorySendsNothing` and
+  `TestRestartedBeaconDieThenStartSendsNothing` prove a resolved unhealthy and a
+  die in the history still let a start send nothing. The rebuild is pinned in
+  `internal/policy/rebuild_test.go` by `TestRebuildFromHistoryAfterRestart`,
+  `TestHistoryRecordCarriesIncident`, `TestRebuildReadsLegacyRecords` (records
+  written before they carried an incident key), `TestRecoveryEndsLegacyFiring`
+  and `TestRebuildReadFailureWarns`, and the store's read in
+  `internal/history/history_test.go` by `TestScanEmptyIsNotAnError` and
+  `TestScanInOrderWithIncident`.
 - A delivered resolve re-arms its incident: `internal/policy/rearm_test.go`.
   `TestDownAfterRecoveredDelivers` proves DOWN, RECOVERED, DOWN inside the
   default windows delivers all three, and
