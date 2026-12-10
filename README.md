@@ -85,11 +85,17 @@ durable spool volume:
 
 ```
 docker run -d --name beacon \
+  --group-add "$(stat -c %g /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$PWD/beacon.yml:/etc/beacon/beacon.yml:ro" \
-  -v beacon-spool:/var/lib/beacon/spool \
+  -v beacon-spool:/spool \
   beacon:local
 ```
+
+The process runs as uid 65532, which cannot read a root-owned socket, so
+`--group-add` gives it the socket's group. The image prepares `/spool` owned by
+that uid, so a fresh named volume mounted there is writable. Set `spool.dir` in
+`beacon.yml` to `/spool`, or mount the volume at whatever path `spool.dir` names.
 
 A container opts in with labels, and recreates once so beacon sees them:
 
@@ -137,8 +143,12 @@ Both paths raise a native alert and hand it to one pipeline:
 normalize -> correlate -> dedup and suppress -> resolve channel -> deliver
 ```
 
-- **Correlation** collapses a watch event and an ingested alert about the same
-  incident into one alert.
+- **Correlation** collapses alerts that share a correlation key inside the
+  correlation window, once per container and state. A watch alert's key is the
+  container name. A Gatus alert's key is `group/endpoint`, so a Gatus alert and a
+  watch alert never collapse into each other, even for the same service. A native
+  ingest caller can set `correlation_key` to a container name to share a key with
+  that container's watch alerts.
 - **Dedup and storm suppression** apply to both paths. The first occurrence in a
   window always fires, repeats inside the window are digested.
 - **Delivery is at-least-once.** On failure beacon retries with bounded backoff.
