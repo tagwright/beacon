@@ -364,7 +364,12 @@ func (p *Pipeline) RunReplayer(ctx context.Context, interval time.Duration) {
 
 func (p *Pipeline) replayOnce(ctx context.Context) {
 	err := p.spool.Replay(ctx, func(ctx context.Context, a alert.Alert) error {
-		return p.deliver.Deliver(ctx, a.Channel, a.Notification)
+		derr := p.deliver.Deliver(ctx, a.Channel, a.Notification)
+		if derr != nil && ctx.Err() == nil {
+			p.logger.Warn("beacon: spool replay delivery failed, alert stays spooled",
+				"channel", a.Channel, "dedup_key", a.DedupKey, "error", derr)
+		}
+		return derr
 	})
 	if err != nil && ctx.Err() == nil {
 		p.logger.Warn("beacon: spool replay pass failed", "error", err)

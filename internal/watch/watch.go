@@ -192,6 +192,7 @@ func (s *Source) checkRestartLoop(ctx context.Context, ev runtime.Event, spec di
 	}
 	c, err := s.rt.Inspect(ctx, ev.ID)
 	if err != nil {
+		s.logger.Warn("beacon: restart-loop check skipped, inspect failed", "container", ev.Name, "error", err)
 		return
 	}
 	if !s.restart.observe(ev.ID, c.RestartCount) {

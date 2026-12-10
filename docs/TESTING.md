@@ -80,6 +80,13 @@ than a happy-path faked.
   `TestDeliveryDeadlineLogsTransportError` proves the spool warning carries the
   transport's error, not the context error. `TestDeliveryDeadlineCoversInlineSchedule`
   pins the deadline to the in-line retry schedule.
+- Failures that leave a trace: `TestFailedSpoolReplayIsLogged`
+  (`internal/policy/replay_log_test.go`) proves a spooled alert whose replay
+  delivery fails logs a WARN with the channel, the dedup key and the delivery
+  error, and that a delivered replay stays quiet.
+  `TestRestartLoopInspectFailureIsLogged` (`internal/watch/inspect_fault_test.go`)
+  injects an Inspect fault on a start event and proves the skipped restart-loop
+  check logs the container and the error.
 - Delivery boundary: `internal/delivery/delivery_test.go`.
   `TestDeliverUnknownLeafErrors` proves an unknown leaf errors rather than
   silently falling back. `TestMinLevelSkipsBelowThreshold` proves the sanctioned
