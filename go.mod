@@ -1,15 +1,14 @@
 module github.com/tagwright/beacon
 
-// beacon consumes core (github.com/tagwright/core), whose Docker SDK
-// dependency chain requires Go 1.25. courier alone would run on 1.23, but
-// the shared runtime abstraction sets the floor, so beacon builds on 1.25.
-go 1.25.0
+// beacon consumes core (github.com/tagwright/core), which declares Go 1.26,
+// so beacon builds on 1.26.
+go 1.26.0
 
-toolchain go1.25.14
+toolchain go1.26.11
 
 require (
-	github.com/tagwright/core v0.9.0
-	github.com/tagwright/courier v0.2.0
+	github.com/tagwright/core v0.10.0
+	github.com/tagwright/courier v0.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -33,9 +32,10 @@ require (
 	github.com/wneessen/go-mail v0.8.1 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.71.0 // indirect
-	go.opentelemetry.io/otel v1.46.0 // indirect
-	go.opentelemetry.io/otel/metric v1.46.0 // indirect
-	go.opentelemetry.io/otel/trace v1.46.0 // indirect
+	go.opentelemetry.io/otel v1.47.0 // indirect
+	go.opentelemetry.io/otel/log v1.47.0 // indirect
+	go.opentelemetry.io/otel/metric v1.47.0 // indirect
+	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	golang.org/x/crypto v0.55.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.41.0 // indirect

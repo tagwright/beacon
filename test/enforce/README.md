@@ -11,11 +11,11 @@ static analysis and `go test`-level, so they belong beside `go build` / `go
 vet` / `go test`, and the self-hosted runner stays reserved for the live
 integration harness.
 
-Run them all locally the same way CI does, inside the repo's `golang:1.25`
+Run them all locally the same way CI does, inside the repo's `golang:1.26`
 container (there is no host Go):
 
     docker run --rm -v "$PWD":/w -v beacon-gomodcache:/go/pkg/mod -w /w \
-      -e GOPRIVATE=github.com/tagwright/* -e GOFLAGS=-buildvcs=false golang:1.25 \
+      -e GOPRIVATE=github.com/tagwright/* -e GOFLAGS=-buildvcs=false golang:1.26 \
       sh -c 'test/enforce/run-all.sh'
 
 ## The checks

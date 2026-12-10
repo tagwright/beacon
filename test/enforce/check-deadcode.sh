@@ -9,7 +9,7 @@
 # machine-checks the built-but-not-wired class directly (the Billet lesson).
 # Zero tolerance: ballast has zero dead code and this keeps it that way.
 #
-# Needs the Go toolchain and network for the pinned tool; runs in golang:1.25.
+# Needs the Go toolchain and network for the pinned tool; runs in golang:1.26.
 set -euo pipefail
 
 # Pin the analyzer version. Bump deliberately, never float, so a toolchain or

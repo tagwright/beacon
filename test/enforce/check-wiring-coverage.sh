@@ -9,7 +9,7 @@
 # the floor. Scoped to WIRING packages only (never a global percentage), and
 # the floor is a ratchet: raise it as coverage climbs, never lower it to pass.
 #
-# Needs the Go toolchain and the module cache; runs in the repo golang:1.25.
+# Needs the Go toolchain and the module cache; runs in the repo golang:1.26.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

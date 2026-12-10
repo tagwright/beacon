@@ -10,7 +10,7 @@ tamper matrix rather than a live harness. Its socket-watch layer is covered
 through the production entrypoint with fault injected at the seam. Both are
 present and green.
 
-Tests run in the `golang:1.25` toolchain container, since there is no host Go.
+Tests run in the `golang:1.26` toolchain container, since there is no host Go.
 `go build ./...`, `go vet ./...`, and `go test ./...` are all green as of this
 writing.
 
