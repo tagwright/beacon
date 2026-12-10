@@ -60,6 +60,22 @@ than a happy-path faked.
   `TestRouterMatchesOnState`, `TestFastRecovery`, `TestOrphanResolveNotifies`,
   `TestNotifyOnResolvedOffDrops`, `TestRepeatAfterOverridesDedupWindow`, and
   `TestCorrelationOnceBeforeFanOut`.
+- A container start reaching healthy is not a recovery:
+  `internal/daemon/recovery_test.go`, through `Run(Deps)` with the real
+  pipeline. `TestHealthyStartSendsNothing` and
+  `TestStartPeriodFailuresThenHealthySendsNothing` prove a start sends no
+  "recovered", and `TestDieThenFreshStartSendsNoRecovered` that a die and a
+  fresh start do not either. `TestSawUnhealthyThenHealthyRecovers` proves an
+  unhealthy beacon saw, then healthy, sends one, and
+  `TestHealthLogRecoveryWithoutSeeingUnhealthy` that the health log alone can
+  prove it. `TestHealthyInspectFailureSendsResolveAndWarns` proves an inspect
+  failure sends the resolve and logs a WARN. The watch path's rule is pinned in
+  `internal/watch/recovery_test.go` by `TestHealthLogShowsRecovery` (the run
+  boundary included), `TestHealthyTransitionMarksNotRecovery` and
+  `TestUnhealthyTransitionIsNeverMarked`, and the policy side in
+  `internal/policy/notrecovery_test.go` by `TestNotRecoveryResolveDropped`,
+  `TestNotRecoveryIgnoredOnFiring` and `TestFiringIsPerEvent`. A resolve
+  without the mark still notifies, so `TestOrphanResolveNotifies` holds.
 - A delivered resolve re-arms its incident: `internal/policy/rearm_test.go`.
   `TestDownAfterRecoveredDelivers` proves DOWN, RECOVERED, DOWN inside the
   default windows delivers all three, and

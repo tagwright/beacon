@@ -149,6 +149,11 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 	if !p.notifyOnResolved && a.State == alert.StateResolved {
 		return nil
 	}
+	// A resolve its source marked as not a recovery (a container start
+	// reaching healthy) is dropped here too, after the history write.
+	if a.NotRecovery && a.State == alert.StateResolved {
+		return nil
+	}
 
 	// Correlate (coarse, once, keyed by container plus state): if another alert
 	// about this incident fired within the window, collapse this one into it.
@@ -197,6 +202,16 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 		p.correlate.disarmGroup(a.CorrelationKey + "|" + string(alert.StateFiring))
 	}
 	return errors.Join(errs...)
+}
+
+// Firing reports whether beacon's state engine holds a's event as firing for
+// a's incident, that is whether this incident fired with this event kind since
+// its last resolve. The watch path asks it whether it saw a container go
+// unhealthy before a healthy transition. It keys the incident the same way
+// Process does.
+func (p *Pipeline) Firing(a alert.Alert) bool {
+	a = p.normalize(a)
+	return p.state.firingOn(a.CorrelationKey, a.Event)
 }
 
 // resolve turns the alert's channel name into the leaf set. With no router

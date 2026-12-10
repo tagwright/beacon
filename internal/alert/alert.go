@@ -84,6 +84,13 @@ type Alert struct {
 	// engine before the router. Empty is treated as firing.
 	State State
 
+	// NotRecovery marks a resolve its source knows is not a recovery, such as
+	// a container start reaching healthy for the first time. The policy drops
+	// a resolve carrying it after the history write. The zero value means the
+	// resolve may be a recovery, so a source that cannot tell leaves it unset
+	// and the resolve notifies.
+	NotRecovery bool
+
 	// StatusStyle names an up/down phrasing style the resolution engine applies
 	// (e.g. "gatus" prepends DOWN/RECOVERED and sets the level from State).
 	// Empty means the source phrases its own notification.

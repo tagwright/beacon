@@ -58,6 +58,11 @@ type Config struct {
 	// watch subscriptions. Zero uses the defaults.
 	ReconnectMin time.Duration
 	ReconnectMax time.Duration
+	// Firing reports whether beacon's state engine holds the alert's event as
+	// firing for the alert's incident. The watch path asks it, with a
+	// health_status resolve, whether beacon saw the container go unhealthy.
+	// Nil means beacon keeps no such record, and the health log decides.
+	Firing func(alert.Alert) bool
 }
 
 // Source is the watch ingress path. It reads core's event stream, parses each
@@ -67,6 +72,7 @@ type Source struct {
 	rt             runtime.Runtime
 	defaultChannel string
 	restart        *restartDetector
+	firing         func(alert.Alert) bool
 	clock          clock.Clock
 	reconnectMin   time.Duration
 	reconnectMax   time.Duration
@@ -95,6 +101,7 @@ func New(rt runtime.Runtime, cfg Config, clk clock.Clock, logger *slog.Logger) *
 		rt:             rt,
 		defaultChannel: cfg.DefaultChannel,
 		restart:        newRestartDetector(clk, cfg.RestartThreshold, cfg.RestartWindow),
+		firing:         cfg.Firing,
 		clock:          clk,
 		reconnectMin:   min,
 		reconnectMax:   max,
@@ -284,7 +291,8 @@ func (s *Source) buildAlert(ctx context.Context, ev runtime.Event, kind string, 
 		title = fmt.Sprintf("unhealthy: container %s", name)
 	}
 
-	if c, err := s.rt.Inspect(ctx, ev.ID); err == nil {
+	c, inspectErr := s.rt.Inspect(ctx, ev.ID)
+	if inspectErr == nil {
 		if kind == "die" {
 			fields["exit_code"] = strconv.Itoa(c.ExitCode)
 			if c.OOMKilled {
@@ -307,7 +315,7 @@ func (s *Source) buildAlert(ctx context.Context, ev runtime.Event, kind string, 
 		state = alert.StateResolved
 	}
 
-	return alert.Alert{
+	a := alert.Alert{
 		Channel:      s.channelFor(spec),
 		DedupKey:     ev.ID + "|" + kind,
 		Source:       alert.SourceWatch,
@@ -319,6 +327,70 @@ func (s *Source) buildAlert(ctx context.Context, ev runtime.Event, kind string, 
 		MinInterval:  spec.MinInterval,
 		Notification: courier.Notification{Title: title, Level: level, Fields: fields},
 	}
+	if state == alert.StateResolved {
+		a.NotRecovery = !s.healthRecovery(a, c, inspectErr)
+	}
+	return a
+}
+
+// healthRecovery decides whether a healthy transition is a recovery. The
+// engine sends health_status: healthy on every change into healthy, and a
+// container start reaching healthy is one, so the transition alone proves
+// nothing. It is a recovery when beacon's state engine saw this container go
+// unhealthy (a die or a restart loop marks a container firing too, so the
+// check is on the health_status kind), or when the health log shows it. When
+// the inspect failed there is no log to read, so it fails open: a missed
+// recovery is worse than one false "recovered".
+func (s *Source) healthRecovery(a alert.Alert, c runtime.Container, inspectErr error) bool {
+	if s.firing != nil && s.firing(a) {
+		return true
+	}
+	if inspectErr != nil {
+		s.logger.Warn("beacon: health recovery check failed, inspect failed, sending the resolve",
+			"container", a.Container, "error", inspectErr)
+		return true
+	}
+	return healthLogShowsRecovery(c)
+}
+
+// healthLogShowsRecovery reports whether the container's health log shows it
+// was unhealthy before its latest passing probe.
+//
+// Only the current run counts: a probe that started before the container's
+// StartedAt belongs to an earlier run (the engine keeps the log across a
+// restart), so a die and a fresh start never read as a recovery. A zero
+// StartedAt gives no boundary, and the whole log is read.
+//
+// Docker ignores a failing probe inside the healthcheck's start period only
+// while the container has not yet passed. core does not report the start
+// period or the retries, so a failure counts only when a passing probe earlier
+// in the same run precedes it, which Docker counts whatever the start period.
+// So the latest pass must follow one or more failures, and those failures must
+// follow an earlier pass in this run. The engine sends a healthy transition only
+// when the status changes, and after a pass the status is healthy or
+// unhealthy, so a healthy transition on that latest pass means the failures
+// reached the retries and the container was unhealthy.
+func healthLogShowsRecovery(c runtime.Container) bool {
+	run := make([]runtime.HealthProbe, 0, len(c.HealthLog))
+	for _, p := range c.HealthLog {
+		if c.StartedAt.IsZero() || !p.Start.Before(c.StartedAt) {
+			run = append(run, p)
+		}
+	}
+	last := len(run) - 1
+	for last >= 0 && run[last].ExitCode != 0 {
+		last--
+	}
+	if last < 0 {
+		return false
+	}
+	i := last - 1
+	failures := 0
+	for i >= 0 && run[i].ExitCode != 0 {
+		failures++
+		i--
+	}
+	return failures >= 1 && i >= 0
 }
 
 func (s *Source) channelFor(spec discovery.Spec) string {

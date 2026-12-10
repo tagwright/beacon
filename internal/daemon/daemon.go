@@ -51,6 +51,14 @@ type backgroundRunner interface {
 	RunDigester(ctx context.Context, interval time.Duration)
 }
 
+// firingReader is the optional surface a production Engine exposes so the
+// watch path can ask whether beacon saw an incident fire with an event kind,
+// which is how it tells a health recovery from a container start. A capturing
+// test fake need not implement it.
+type firingReader interface {
+	Firing(a alert.Alert) bool
+}
+
 // Run starts the enabled ingress paths and the delivery background loops, feeds
 // every alert into the one governed delivery path, and blocks until ctx is
 // cancelled. It is the production entrypoint; main does nothing but build Deps
@@ -85,11 +93,15 @@ func Run(ctx context.Context, deps Deps) error {
 			logger.Error("beacon: watch enabled but no runtime provided")
 		} else {
 			started++
-			src := watch.New(deps.Runtime, watch.Config{
+			wcfg := watch.Config{
 				DefaultChannel:   deps.Config.Watch.DefaultChannel,
 				RestartThreshold: deps.Config.Watch.RestartThreshold,
 				RestartWindow:    deps.Config.Watch.RestartWindow,
-			}, clk, logger)
+			}
+			if fr, ok := deps.Engine.(firingReader); ok {
+				wcfg.Firing = fr.Firing
+			}
+			src := watch.New(deps.Runtime, wcfg, clk, logger)
 			go func() { errCh <- src.Run(ctx, emit) }()
 			logger.Info("beacon: watch path started", "runtime", deps.Config.Watch.Runtime)
 		}

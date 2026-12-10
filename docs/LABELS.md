@@ -35,11 +35,27 @@ The events beacon raises from the container runtime:
 | --- | --- |
 | `die` | the container exits |
 | `oom` | the container is OOM-killed |
-| `health_status` | the container's healthcheck transitions (unhealthy raises an alert, healthy raises a recovery) |
+| `health_status` | the container's healthcheck transitions (unhealthy raises an alert, healthy after unhealthy raises a recovery) |
 | `restart` | the container's restart cadence crosses beacon's restart-loop threshold |
 
 With `beacon.on` unset, a container opted in gets all four: `die`, `oom`,
 `health_status`, `restart`.
+
+Docker also reports a container turning healthy each time it starts and passes
+its first check, which is not a recovery. So beacon sends "recovered" only when
+the container was unhealthy first. It knows that when it saw the container go
+unhealthy, or when the container's health log shows, since its last start, a
+passing check, then failures, then the pass that made it healthy. A die and a
+restart are not unhealthy, so a container that crashed and came back healthy
+sends no "recovered".
+
+The health log can't show everything. Failures before a container's first pass
+are not counted, since they may fall in the healthcheck's start period, and
+Docker keeps only the last five checks. So if beacon wasn't running when a
+container went unhealthy, the recovery sends nothing when the container went
+unhealthy before it ever passed, or stayed unhealthy long enough for the
+earlier pass to leave the log. If beacon can't inspect the container, it sends
+the recovery anyway and logs a warning.
 
 ## Typos
 

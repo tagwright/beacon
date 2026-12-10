@@ -18,14 +18,18 @@ import (
 //
 // An orphan resolve (no prior firing seen, e.g. after a restart) still carries
 // resolved and still notifies: the map only tracks prior firings, it never
-// suppresses a resolve.
+// suppresses a resolve. Only a source that knows a resolve is not a recovery
+// stops one, by setting Alert.NotRecovery.
 type stateEngine struct {
-	mu     sync.Mutex
-	firing map[string]bool
+	mu sync.Mutex
+	// firing holds, per incident, the event kinds that fired since its last
+	// resolve, so a source can ask what fired and not only whether anything
+	// did. A die and an unhealthy on one container are different questions.
+	firing map[string]map[string]bool
 }
 
 func newStateEngine() *stateEngine {
-	return &stateEngine{firing: make(map[string]bool)}
+	return &stateEngine{firing: make(map[string]map[string]bool)}
 }
 
 // apply finalizes the alert's state and phrases it. It keys the firing map on
@@ -40,10 +44,21 @@ func (e *stateEngine) apply(a *alert.Alert) {
 	if a.State == alert.StateResolved {
 		delete(e.firing, id)
 	} else {
-		e.firing[id] = true
+		if e.firing[id] == nil {
+			e.firing[id] = make(map[string]bool)
+		}
+		e.firing[id][a.Event] = true
 	}
 	e.mu.Unlock()
 	PhraseStatus(a)
+}
+
+// firingOn reports whether event fired for the incident id since its last
+// resolve.
+func (e *stateEngine) firingOn(id, event string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.firing[id][event]
 }
 
 // PhraseStatus applies the up/down phrasing the resolution engine owns for a
