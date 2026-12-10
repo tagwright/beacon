@@ -22,13 +22,20 @@ const maxSuppressEntries = 20000
 // suppressedSinceAlert is reported as "N since last alert" on the next fire and
 // reset then; suppressedSinceDigest is reported by the periodic digest and
 // reset when the digest drains it.
+//
+// group names the incident and state the entry belongs to (one group spans
+// every leaf of a fanned alert), and armed reports whether the window is live.
+// A delivered resolve disarms its incident's firing group, so the next firing
+// is a new incident rather than a repeat.
 type suppressEntry struct {
-	order                int
-	windowStart          time.Time
-	suppressedSinceAlert int
+	order                 int
+	group                 string
+	armed                 bool
+	windowStart           time.Time
+	suppressedSinceAlert  int
 	suppressedSinceDigest int
-	channel              string
-	title                string
+	channel               string
+	title                 string
 }
 
 // suppressor is beacon's windowed dedup/storm state. It is used twice in the
@@ -69,7 +76,7 @@ func (s *suppressor) suppressedRecently(key string, window time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.entries[key]
-	if !ok {
+	if !ok || !st.armed {
 		return false
 	}
 	if s.clock.Now().Sub(st.windowStart) >= window {
@@ -80,11 +87,11 @@ func (s *suppressor) suppressedRecently(key string, window time.Duration) bool {
 	return true
 }
 
-// recordFired commits a fire for key: it arms (or re-arms) the window at now
-// and returns the count suppressed since the last fire (for the "N since last
-// alert" line), resetting that counter. It creates the entry on a first
+// recordFired commits a fire for key in group: it arms (or re-arms) the window
+// at now and returns the count suppressed since the last fire (for the "N since
+// last alert" line), resetting that counter. It creates the entry on a first
 // occurrence, evicting the oldest at the cap.
-func (s *suppressor) recordFired(key, channel, title string) int {
+func (s *suppressor) recordFired(key, group, channel, title string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.entries[key]
@@ -97,11 +104,28 @@ func (s *suppressor) recordFired(key, channel, title string) int {
 		s.entries[key] = st
 	}
 	sinceLast := st.suppressedSinceAlert
+	st.group = group
+	st.armed = true
 	st.windowStart = s.clock.Now()
 	st.suppressedSinceAlert = 0
 	st.channel = channel
 	st.title = title
 	return sinceLast
+}
+
+// disarmGroup clears the window of every entry in group, so the next
+// occurrence of any of them fires. The suppressed-since-alert count is reset
+// with it, since the incident it counted against is over. The digest count is
+// kept, so repeats suppressed before the clear still reach the next digest.
+func (s *suppressor) disarmGroup(group string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.entries {
+		if st.group == group {
+			st.armed = false
+			st.suppressedSinceAlert = 0
+		}
+	}
 }
 
 // digestItem is one line of a suppression digest.

@@ -162,7 +162,8 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 	// as a repeat of its firing, while repeated resolves still dedup among
 	// themselves.
 	var errs []error
-	firedAny := false
+	firedAny, deliveredAny := false, false
+	dedupGroup := a.DedupKey + "|" + string(a.State)
 	for _, leaf := range sortedLeaves(leaves) {
 		window := a.MinInterval
 		if ra := leaves[leaf]; ra > window {
@@ -172,7 +173,7 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 		if p.dedup.suppressedRecently(key, window) {
 			continue
 		}
-		sinceLast := p.dedup.recordFired(key, leaf, a.Notification.Title)
+		sinceLast := p.dedup.recordFired(key, dedupGroup, leaf, a.Notification.Title)
 		la := a
 		la.Channel = leaf
 		if sinceLast > 0 {
@@ -181,10 +182,19 @@ func (p *Pipeline) Process(ctx context.Context, a alert.Alert) error {
 		firedAny = true
 		if err := p.deliverWithSpool(ctx, la); err != nil {
 			errs = append(errs, err)
+		} else {
+			deliveredAny = true
 		}
 	}
 	if firedAny {
-		p.correlate.recordFired(corrKey, a.Channel, a.Notification.Title)
+		p.correlate.recordFired(corrKey, corrKey, a.Channel, a.Notification.Title)
+	}
+	// A delivered (or safely spooled) resolve ends the incident. Clear its
+	// firing windows in both suppressors, on every leaf the firing reached, so
+	// a fresh failure inside the window pages instead of reading as a repeat.
+	if deliveredAny && a.State == alert.StateResolved {
+		p.dedup.disarmGroup(a.DedupKey + "|" + string(alert.StateFiring))
+		p.correlate.disarmGroup(a.CorrelationKey + "|" + string(alert.StateFiring))
 	}
 	return errors.Join(errs...)
 }

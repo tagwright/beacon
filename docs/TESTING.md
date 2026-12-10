@@ -60,6 +60,15 @@ than a happy-path faked.
   `TestRouterMatchesOnState`, `TestFastRecovery`, `TestOrphanResolveNotifies`,
   `TestNotifyOnResolvedOffDrops`, `TestRepeatAfterOverridesDedupWindow`, and
   `TestCorrelationOnceBeforeFanOut`.
+- A delivered resolve re-arms its incident: `internal/policy/rearm_test.go`.
+  `TestDownAfterRecoveredDelivers` proves DOWN, RECOVERED, DOWN inside the
+  default windows delivers all three, and
+  `TestRepeatedDownsWithoutResolveStillDedup` that repeats with no resolve
+  between them still dedup. `TestRecoveredRearmsEveryFiringLeaf`,
+  `TestRecoveredDoesNotRearmOtherKeys`, `TestUndeliveredResolveDoesNotRearm`,
+  and `TestRecoveredKeepsDigestCount` bound the clear: every leaf the firing
+  reached, no other key, only a resolve that was delivered or spooled, and the
+  digest still counts repeats suppressed before it.
 - Delivery boundary: `internal/delivery/delivery_test.go`.
   `TestDeliverUnknownLeafErrors` proves an unknown leaf errors rather than
   silently falling back. `TestMinLevelSkipsBelowThreshold` proves the sanctioned
